@@ -10573,6 +10573,15 @@ document.addEventListener('click', function(e){
 });
 document.addEventListener('change', function(e){ if (!e.target.hasAttribute || !e.target.hasAttribute('data-roulcon') || ROUL.busy) return; ROUL.con = e.target.value; roulRefresh(); });
 (function(){ var _r9 = render; render = function(){ var r = _r9.apply(this, arguments); if (S.view === 'roulette' && !ROUL.busy) setTimeout(roulPrep, 0); return r; }; })();
+/* « Voir la fiche » depuis la fenêtre « À quoi on joue ? » : on ferme la fenêtre puis on ouvre la fiche */
+document.addEventListener('click', function(e){
+  var t = e.target.closest && e.target.closest('.roul-dlg [data-game], .roul-res [data-game]'); if (!t || (GDLG && GDLG.contains(t))) return;
+  var id = t.getAttribute('data-game'), g = ALLG().find(function(x){ return x.id === id; }); if (!g) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  var inDlg = dlg.open && dlg.contains(t); if (inDlg) { clearTimeout(dlgT); dlg.classList.remove('closing'); dlg.close(); }
+  if (S.view === 'roulette' || GDLG_VIEWS.indexOf(S.view) < 0) go('home');
+  setTimeout(function(){ if (g.kind === 'wish') giOpen(wishInfo(g)); else gdlgOpen(id); }, 30);
+}, true);
 
 
 (function(){ var _sv = setVal; setVal = function(cb, val){ var r = _sv.apply(this, arguments); if (cb && cb.closest && cb.closest('#roulRoot') && cb.getAttribute('data-key') === 'consoles' && !ROUL.busy) { var v = Array.isArray(val) ? (val[0] || '') : String(val || ''); if (v !== ROUL.con) { ROUL.con = v; setTimeout(function(){ closeCombo(); roulRefresh(); }, 0); } } return r; }; })();
