@@ -8976,7 +8976,7 @@ document.addEventListener('click', function(e){
       var did = (i.ctx && i.ctx.t === 'disc' && i.ctx.id) || [i.fr, i.title].filter(Boolean).map(discId).find(function(x){ return DISC.some(function(d){ return d.id === x; }); });
       if (!did) { giDiscSwap(t, false); return; }
       t.disabled = true; t.textContent = 'Retrait…';
-      (async function(){ try { await db.collection('discover').doc(did).delete(); DISC = DISC.filter(function(d){ return d.id !== did; }); if (i.ctx && i.ctx.t === 'disc') i.ctx = null; toast('« ' + (i.fr || i.title) + ' » retiré de Jeux à découvrir'); giDiscSwap(t, false); if (S.view === 'decouvrir') renderSoon(); } catch (x) { t.disabled = false; t.innerHTML = GI_UNDISC_LBL; toast(failMsg(x)); } })();
+      (async function(){ try { await db.collection('discover').doc(did).delete(); DISC = DISC.filter(function(d){ return d.id !== did; }); if (i.ctx && i.ctx.t === 'disc') i.ctx = null; toast('« ' + (i.fr || i.title) + ' » retiré de Jeux à découvrir'); var gd = t.closest('dialog'); if (gd === dlg) closeDlg(); else if (gd && gd.open) gd.close(); else giDiscSwap(t, false); if (S.view === 'decouvrir') renderSoon(); } catch (x) { t.disabled = false; t.innerHTML = GI_UNDISC_LBL; toast(failMsg(x)); } })();
       return; }
     closeDlg(); gameForm({kind:a === 'wish' ? 'wish' : 'physique', status:'Pas commencé', name:i.fr || i.title, consoles:cons, year:i.year || '', developer:i.dev ? [i.dev] : [], publisher:i.pub ? [i.pub] : []}); }
 });
