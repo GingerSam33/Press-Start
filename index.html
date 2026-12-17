@@ -4471,12 +4471,28 @@ dialog:has(.lm-dlg){width:min(680px,calc(100vw - 24px)) !important;max-width:680
   var IDB = (function(){ var pr = null; function open(){ if (!pr) pr = new Promise(function(res){ try { var r = indexedDB.open('ps-cache', 1); r.onupgradeneeded = function(){ r.result.createObjectStore('kv'); }; r.onsuccess = function(){ res(r.result); }; r.onerror = function(){ res(null); }; r.onblocked = function(){ res(null); }; } catch (x) { res(null); } }); return pr; }
     return {get:async function(k){ var d = await open(); if (!d) return null; return new Promise(function(res){ try { var q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = function(){ res(q.result || null); }; q.onerror = function(){ res(null); }; } catch (x) { res(null); } }); },
       set:async function(k, v){ var d = await open(); if (!d) return; try { d.transaction('kv', 'readwrite').objectStore('kv').put(v, k); } catch (x) {} }}; })();
-  var ckey = function(col){ return 'docs:' + SB_URL + ':' + col; }, saveT = {};
-  function persist(col){ clearTimeout(saveT[col]); saveT[col] = setTimeout(function(){ if (cache[col]) IDB.set(ckey(col), {rows:cache[col], ts:stamps[col] || {}}); }, 1500); }
+  var ckey = function(col){ return 'docs:' + SB_URL + ':' + col; }, saveT = {}, syncInfo = {};
+  function persist(col){ clearTimeout(saveT[col]); saveT[col] = setTimeout(function(){ if (cache[col]) IDB.set(ckey(col), {rows:cache[col], ts:stamps[col] || {}, max:(syncInfo[col] || {}).max || null, full:(syncInfo[col] || {}).full || 0}); }, 1500); }
+  function maxTs(ts){ var m = null; Object.keys(ts).forEach(function(k){ var v = ts[k]; if (v && (!m || v > m)) m = v; }); return m; }
+  async function pagesQ(build){ var out = [], from = 0; for (;;) { var r = await tries(function(){ return build().range(from, from + 999); }); out = out.concat(r.data || []); if (!r.data || r.data.length < 1000) break; from += 1000; } return out; }
   async function tries(fn){ var last; for (var a = 0; a < 4; a++) { try { var r = await fn(); if (r.error) throw r.error; return r; } catch (x) { last = x; await new Promise(function(ok){ setTimeout(ok, 600 * (a + 1)); }); } } throw last; }
   /* charge une collection : depuis le cache local + seulement les documents modifiés depuis */
   async function deltaLoad(col, batch){
     var c = await IDB.get(ckey(col)), rows = (c && c.rows) || {}, ts = (c && c.ts) || {};
+    /* Rapide (cas habituel) : on ne demande que les documents modifiés depuis la dernière visite, plus un comptage.
+       La liste complète n'est redemandée que si le nombre ne colle pas (document supprimé ailleurs) ou une fois par semaine. */
+    if (c && c.max && c.full && Date.now() - c.full < 7 * 864e5 && Object.keys(rows).length) {
+      var ch = await pagesQ(function(){ return sb.from('docs').select('id,data,updated_at').eq('col', col).gte('updated_at', c.max).order('id'); });
+      var r2 = Object.assign({}, rows), t2 = Object.assign({}, ts);
+      ch.forEach(function(x){ r2[x.id] = x.data || {}; t2[x.id] = x.updated_at; });
+      var cn = await tries(function(){ return sb.from('docs').select('id', {count:'exact', head:true}).eq('col', col); });
+      if (cn.count != null && cn.count === Object.keys(r2).length) {
+        var info = {max:maxTs(t2) || c.max, full:c.full}; syncInfo[col] = info;
+        IDB.set(ckey(col), {rows:r2, ts:t2, max:info.max, full:info.full});
+        return {rows:r2, ts:t2, fetched:ch.length, total:cn.count};
+      }
+      rows = r2; ts = t2;
+    }
     var meta = [], from = 0;
     for (;;) { var r = await tries(function(){ return sb.from('docs').select('id,updated_at').eq('col', col).order('id').range(from, from + 999); }); meta = meta.concat(r.data || []); if (!r.data || r.data.length < 1000) break; from += 1000; }
     var need = meta.filter(function(m){ return !Object.prototype.hasOwnProperty.call(rows, m.id) || ts[m.id] !== m.updated_at; }).map(function(m){ return m.id; });
@@ -4486,7 +4502,8 @@ dialog:has(.lm-dlg){width:min(680px,calc(100vw - 24px)) !important;max-width:680
     var m2 = {}, ts2 = {};
     meta.forEach(function(m){ if (got[m.id]) { m2[m.id] = got[m.id].data || {}; ts2[m.id] = got[m.id].updated_at; } else if (Object.prototype.hasOwnProperty.call(rows, m.id)) { m2[m.id] = rows[m.id]; ts2[m.id] = ts[m.id]; } });
     if (meta.length && !Object.keys(m2).length) throw new Error('aucune donnée reçue');
-    IDB.set(ckey(col), {rows:m2, ts:ts2});
+    var inf = {max:maxTs(ts2), full:Date.now()}; syncInfo[col] = inf;
+    IDB.set(ckey(col), {rows:m2, ts:ts2, max:inf.max, full:inf.full});
     return {rows:m2, ts:ts2, fetched:need.length, total:meta.length};
   }
   window.PS_DELTA = deltaLoad;
