@@ -2,11 +2,11 @@ name: Base de jeux (MobyGames + IGDB)
 
 on:
   schedule:
-    - cron: '0 3 * * *'
+    - cron: '0 3 * * *'   # chaque nuit à 3 h (UTC)
   workflow_dispatch:
     inputs:
       platforms:
-        description: "Plateformes a traiter (noms separes par des virgules, vide = rotation automatique)"
+        description: "Plateformes à traiter (noms séparés par des virgules, vide = rotation automatique)"
         required: false
         default: ''
       dry_run:
@@ -23,10 +23,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '20'
+      # Copie locale des données entre deux nuits : le robot ne relit dans Supabase que ce qui a changé
+      - name: Récupérer la copie locale
+        uses: actions/cache/restore@v4
+        with:
+          path: .robot-cache
+          key: catalog-cache-${{ github.run_id }}
+          restore-keys: catalog-cache-
       - name: Synchroniser la Base de jeux
         run: node robot/catalog-sync.mjs
         env:
@@ -38,3 +45,9 @@ jobs:
           PLATFORMS: ${{ github.event.inputs.platforms }}
           DRY_RUN: ${{ github.event.inputs.dry_run }}
           MOBY_MAX_REQ: '300'
+      - name: Garder la copie locale pour la prochaine nuit
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .robot-cache
+          key: catalog-cache-${{ github.run_id }}
