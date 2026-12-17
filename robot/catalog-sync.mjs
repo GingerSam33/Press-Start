@@ -1,5 +1,6 @@
 // Press Start · robot « Base de jeux » : MobyGames + IGDB → Supabase
 // Lancé par GitHub Actions (chaque nuit, ou à la main). Node 20+, aucune dépendance.
+// Nécessite robot/sb-cache.mjs (copie locale des données : on ne relit que ce qui a changé).
 // Secrets attendus : SUPABASE_URL, SUPABASE_SECRET_KEY, MOBYGAMES_API_KEY, TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET
 // Variables facultatives : PLATFORMS (noms séparés par des virgules), MOBY_MAX_REQ (300 par défaut), DRY_RUN=1
 
@@ -43,20 +44,11 @@ async function sb(path, opts = {}) {
   if (!r.ok) throw new Error(`Supabase ${r.status} : ${await r.text()}`);
   return r.status === 204 ? null : r.json().catch(() => null);
 }
-async function readCol(col) {
-  const out = []; let from = 0;
-  for (;;) {
-    const rows = await sb(`docs?select=id,data&col=eq.${encodeURIComponent(col)}`, {headers: {Range: `${from}-${from + 999}`, Prefer: 'count=none'}});
-    out.push(...rows); if (rows.length < 1000) break; from += 1000;
-  }
-  return out;
-}
-async function upsert(rows) {
-  if (DRY || !rows.length) return;
-  for (let i = 0; i < rows.length; i += 200) {
-    await sb('docs?on_conflict=col,id', {method: 'POST', body: JSON.stringify(rows.slice(i, i + 200).map(r => ({...r, updated_at: new Date().toISOString()})))});
-  }
-}
+// Copie locale (cache GitHub Actions) : on ne relit dans Supabase que ce qui a changé depuis le dernier passage
+import {createStore} from './sb-cache.mjs';
+const store = createStore({SB, SB_AUTH, fetchRetry, dir: env.ROBOT_CACHE_DIR || '.robot-cache', log: (...a) => log(...a)});
+const readCol = col => store.readCol(col);
+const upsert = rows => store.upsert(rows, DRY);
 
 /* ---------- MobyGames ---------- */
 let mobyReq = 0, mobyLast = 0;
@@ -256,7 +248,9 @@ try {
     const total = chunks.reduce((s, c) => s + (c.g || []).length, 0);
     pr.complete = mobyDone;
     await upsert([...changed].map(c => ({col: chunkCol, id: c.id, data: {n: c.n, g: c.g}})));
-    await upsert([{col: 'catalog', id: p.id, data: {...Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'id')), count: total, updatedAt: Date.now(), source: 'MobyGames + IGDB', status: mobyDone && ip ? 'complet' : (p.status || '')}}]);
+    const newStatus = mobyDone && ip ? 'complet' : (p.status || '');
+    if (changed.size || p.count !== total || p.status !== newStatus || p.source !== 'MobyGames + IGDB')
+      await upsert([{col: 'catalog', id: p.id, data: {...Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'id')), count: total, updatedAt: Date.now(), source: 'MobyGames + IGDB', status: newStatus}}]);
     log(`  +${pr.added} nouveaux · ${pr.enriched} enrichis · ${pr.conflicts} désaccords · total ${total}`);
    } catch (e) { log(`  ⚠ ${p.name} : ${e.message} — plateforme ignorée pour ce passage`); report.warnings = (report.warnings || []).concat(`${p.name} : ${e.message}`); }
     if (mobyReq >= MOBY_MAX) break;
@@ -267,7 +261,8 @@ try {
 } catch (e) {
   report.errors.push(String(e.message || e)); console.error(e);
 }
-report.mobyRequests = mobyReq; report.finishedAt = new Date().toISOString();
+store.save();
+report.mobyRequests = mobyReq; report.finishedAt = new Date().toISOString(); report.supabaseRowsRead = store.stats.fetchedRows;
 await upsert([{col: 'robot', id: 'catalog-last-run', data: report}]).catch(() => {});
-log('Terminé', JSON.stringify({platforms: report.platforms.length, moby: mobyReq, errors: report.errors.length}));
+log('Terminé', JSON.stringify({platforms: report.platforms.length, moby: mobyReq, errors: report.errors.length, lignesLuesSupabase: store.stats.fetchedRows}));
 if (report.errors.length) process.exit(1);
